@@ -1,4 +1,9 @@
-import { Keypair, Connection, TransactionInstruction } from '@solana/web3.js';
+import {
+  Keypair,
+  Connection,
+  TransactionInstruction,
+  PublicKey,
+} from '@solana/web3.js';
 import {
   ParsedAccount,
   programIds,
@@ -25,6 +30,7 @@ import {
   WalletSigner,
   pubkeyToString,
   WRAPPED_SOL_MINT,
+  createAssociatedTokenAccountInstruction,
 } from '@oyster/common';
 import { WalletNotConnectedError } from '@solana/wallet-adapter-base';
 import { AccountLayout, MintLayout, Token } from '@solana/spl-token';
@@ -48,6 +54,35 @@ import {
 import { claimBid } from '@oyster/common/dist/lib/models/metaplex/claimBid';
 import { approve } from '@oyster/common/dist/lib/models/account';
 import { createTokenAccount } from '@oyster/common/dist/lib/actions/account';
+
+async function getOrCreateAta(
+  connection: Connection,
+  instructions: TransactionInstruction[],
+  payer: PublicKey,
+  mint: PublicKey,
+  owner: PublicKey,
+) {
+  const PROGRAM_IDS = programIds();
+  const ata = (
+    await PublicKey.findProgramAddress(
+      [owner.toBuffer(), PROGRAM_IDS.token.toBuffer(), mint.toBuffer()],
+      PROGRAM_IDS.associatedToken,
+    )
+  )[0];
+
+  const existingAta = await connection.getAccountInfo(ata);
+  if (!existingAta) {
+    createAssociatedTokenAccountInstruction(
+      instructions,
+      ata,
+      payer,
+      owner,
+      mint,
+    );
+  }
+
+  return ata.toBase58();
+}
 import { setupCancelBid } from './cancelBid';
 import { deprecatedPopulateParticipationPrintingAccount } from '@oyster/common/dist/lib/models/metaplex/deprecatedPopulateParticipationPrintingAccount';
 import { findAta, setupPlaceBid } from './sendPlaceBid';
@@ -139,6 +174,7 @@ export async function sendRedeemBid(
         case WinningConfigType.PrintingV1:
           console.log('Redeeming printing v1');
           await deprecatedSetupRedeemPrintingV1Instructions(
+            connection,
             auctionView,
             accountsByMint,
             accountRentExempt,
@@ -170,6 +206,7 @@ export async function sendRedeemBid(
         case WinningConfigType.FullRightsTransfer:
           console.log('Redeeming Full Rights');
           await setupRedeemFullRightsTransferInstructions(
+            connection,
             auctionView,
             accountsByMint,
             accountRentExempt,
@@ -184,6 +221,7 @@ export async function sendRedeemBid(
         case WinningConfigType.TokenOnlyTransfer:
           console.log('Redeeming Token only');
           await setupRedeemInstructions(
+            connection,
             auctionView,
             accountsByMint,
             accountRentExempt,
@@ -292,6 +330,7 @@ export async function sendRedeemBid(
 }
 
 async function setupRedeemInstructions(
+  connection: Connection,
   auctionView: AuctionView,
   accountsByMint: Map<string, TokenAccount>,
   accountRentExempt: number,
@@ -303,10 +342,9 @@ async function setupRedeemInstructions(
 ) {
   if (!wallet.publicKey) throw new WalletNotConnectedError();
 
-  const winningPrizeSigner: Keypair[] = [];
   const winningPrizeInstructions: TransactionInstruction[] = [];
 
-  signers.push(winningPrizeSigner);
+  signers.push([]);
   instructions.push(winningPrizeInstructions);
   const claimed = auctionView.auctionManager.isItemClaimed(
     winnerIndex,
@@ -317,14 +355,13 @@ async function setupRedeemInstructions(
       safetyDeposit.info.tokenMint,
     )?.pubkey;
     if (!newTokenAccount)
-      newTokenAccount = createTokenAccount(
+      newTokenAccount = await getOrCreateAta(
+        connection,
         winningPrizeInstructions,
         wallet.publicKey,
-        accountRentExempt,
         toPublicKey(safetyDeposit.info.tokenMint),
         wallet.publicKey,
-        winningPrizeSigner,
-      ).toBase58();
+      );
 
     await redeemBid(
       auctionView.auctionManager.vault,
@@ -351,6 +388,7 @@ async function setupRedeemInstructions(
 }
 
 async function setupRedeemFullRightsTransferInstructions(
+  connection: Connection,
   auctionView: AuctionView,
   accountsByMint: Map<string, TokenAccount>,
   accountRentExempt: number,
@@ -363,10 +401,9 @@ async function setupRedeemFullRightsTransferInstructions(
 ) {
   if (!wallet.publicKey) throw new WalletNotConnectedError();
 
-  const winningPrizeSigner: Keypair[] = [];
   const winningPrizeInstructions: TransactionInstruction[] = [];
 
-  signers.push(winningPrizeSigner);
+  signers.push([]);
   instructions.push(winningPrizeInstructions);
 
   const claimed = auctionView.auctionManager.isItemClaimed(
@@ -378,14 +415,13 @@ async function setupRedeemFullRightsTransferInstructions(
       safetyDeposit.info.tokenMint,
     )?.pubkey;
     if (!newTokenAccount)
-      newTokenAccount = createTokenAccount(
+      newTokenAccount = await getOrCreateAta(
+        connection,
         winningPrizeInstructions,
         wallet.publicKey,
-        accountRentExempt,
         toPublicKey(safetyDeposit.info.tokenMint),
         wallet.publicKey,
-        winningPrizeSigner,
-      ).toBase58();
+      );
 
     await redeemFullRightsTransferBid(
       auctionView.auctionManager.vault,
@@ -528,6 +564,7 @@ export async function setupRedeemPrintingV2Instructions(
 }
 
 async function deprecatedSetupRedeemPrintingV1Instructions(
+  connection: Connection,
   auctionView: AuctionView,
   accountsByMint: Map<string, TokenAccount>,
   accountRentExempt: number,
@@ -568,21 +605,18 @@ async function deprecatedSetupRedeemPrintingV1Instructions(
   if (updateAuth && auctionView.myBidderMetadata) {
     console.log('This state item is', claimed);
     if (!claimed) {
-      const winningPrizeSigner: Keypair[] = [];
       const winningPrizeInstructions: TransactionInstruction[] = [];
 
-      signers.push(winningPrizeSigner);
+      signers.push([]);
       instructions.push(winningPrizeInstructions);
       if (!newTokenAccountKey)
-        // TODO: switch to ATA
-        newTokenAccountKey = createTokenAccount(
+        newTokenAccountKey = await getOrCreateAta(
+          connection,
           winningPrizeInstructions,
           wallet.publicKey,
-          accountRentExempt,
           toPublicKey(me.info.printingMint),
           wallet.publicKey,
-          winningPrizeSigner,
-        ).toBase58();
+        );
 
       await redeemBid(
         auctionView.auctionManager.vault,
@@ -606,6 +640,7 @@ async function deprecatedSetupRedeemPrintingV1Instructions(
       for (let i = 0; i < newTokenAccountBalance; i++) {
         console.log('Redeeming v1 token', i);
         await deprecatedRedeemPrintingV1Token(
+          connection,
           wallet,
           updateAuth,
           item,
@@ -621,6 +656,7 @@ async function deprecatedSetupRedeemPrintingV1Instructions(
 }
 
 async function deprecatedRedeemPrintingV1Token(
+  connection: Connection,
   wallet: WalletSigner,
   updateAuth: StringPublicKey,
   item: AuctionViewItem,
@@ -637,7 +673,6 @@ async function deprecatedRedeemPrintingV1Token(
   const cashInLimitedPrizeAuthorizationTokenSigner: Keypair[] = [];
   const cashInLimitedPrizeAuthorizationTokenInstruction: TransactionInstruction[] =
     [];
-  signers.push(cashInLimitedPrizeAuthorizationTokenSigner);
   instructions.push(cashInLimitedPrizeAuthorizationTokenInstruction);
 
   const newLimitedEditionMint = createMint(
@@ -649,20 +684,20 @@ async function deprecatedRedeemPrintingV1Token(
     wallet.publicKey,
     cashInLimitedPrizeAuthorizationTokenSigner,
   ).toBase58();
-  const newLimitedEdition = createTokenAccount(
+  signers.push(cashInLimitedPrizeAuthorizationTokenSigner);
+  const newLimitedEdition = await getOrCreateAta(
+    connection,
     cashInLimitedPrizeAuthorizationTokenInstruction,
     wallet.publicKey,
-    accountRentExempt,
     toPublicKey(newLimitedEditionMint),
     wallet.publicKey,
-    cashInLimitedPrizeAuthorizationTokenSigner,
   );
 
   cashInLimitedPrizeAuthorizationTokenInstruction.push(
     Token.createMintToInstruction(
       programIds().token,
       toPublicKey(newLimitedEditionMint),
-      newLimitedEdition,
+      toPublicKey(newLimitedEdition),
       wallet.publicKey,
       [],
       1,
@@ -698,7 +733,7 @@ async function deprecatedRedeemPrintingV1Token(
   await updatePrimarySaleHappenedViaToken(
     metadata,
     wallet.publicKey.toBase58(),
-    newLimitedEdition.toBase58(),
+    newLimitedEdition,
     cashInLimitedPrizeAuthorizationTokenInstruction,
   );
 }
@@ -944,18 +979,16 @@ async function deprecatedSetupRedeemParticipationInstructions(
 
       if (!newTokenAccount) {
         // made a separate txn because we're over the txn limit by like 10 bytes.
-        const newTokenAccountSigner: Keypair[] = [];
         const newTokenAccountInstructions: TransactionInstruction[] = [];
-        signers.push(newTokenAccountSigner);
+        signers.push([]);
         instructions.push(newTokenAccountInstructions);
-        newTokenAccount = createTokenAccount(
+        newTokenAccount = await getOrCreateAta(
+          connection,
           newTokenAccountInstructions,
           wallet.publicKey,
-          accountRentExempt,
           toPublicKey(me.info.printingMint),
           wallet.publicKey,
-          newTokenAccountSigner,
-        ).toBase58();
+        );
       }
       signers.push(winningPrizeSigner);
 
@@ -1014,6 +1047,7 @@ async function deprecatedSetupRedeemParticipationInstructions(
 
   if (newTokenAccount && newTokenBalance === 1) {
     await deprecatedRedeemPrintingV1Token(
+      connection,
       wallet,
       updateAuth,
       item,
