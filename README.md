@@ -18,22 +18,23 @@ Metaplex now follows a release versioning process called semantic versioning. If
 
 https://github.com/metaplex-foundation/metaplex/releases
 
-### How to checkout a release
+### Inspect a historical release locally
+
+This historical checkout is not a recommendation to deploy it. From a clean
+clone, list the tags, choose an exact tag and inspect it on a separate local
+branch without rebasing or changing your current work:
+
+```sh
+git status --short
+git tag --list
+git show --no-patch REPLACE_WITH_TAG
+git switch --create review-release REPLACE_WITH_TAG
 ```
-//If you are using a fork
-git fetch upstream --tags
 
-git checkout tags/<tag> // this will bring the contents of the tag into your current branch
-
-// OR 
-git checkout tags/<tag> -b <your local branch name> // this will make a new branch for you
-
-To swich to a new release
-
-git checkout tags/<tag> -b new_version_branch /// this will take the new tag and bring it into  anew branch
-//Switch back to the branch you want the new changes in
-git rebase new_version_branch
-```
+Replace `REPLACE_WITH_TAG` with the exact tag name. If the tag is not in your
+local repository, verify the upstream remote before fetching tags. Do not put
+wallet keys, live credentials or production metadata into a historical
+checkout.
 
 ## In Depth Developer's Guide
 
