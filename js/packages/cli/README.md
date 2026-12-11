@@ -122,6 +122,11 @@ python psd_layer_generator.py -p ./traits.psd -o assets/ -t sets.json -e "FINISH
 Where sets is your output from the create generate command, and -e is an optional layer you toggle to true
 for every item. You may need this if you have extra finishing touches.
 
+The generator refuses to replace existing numbered PNGs. If any target in the
+selected range exists, it stops before rendering. To resume an interrupted batch,
+use `-n` with the first missing number if there are no later outputs, or choose
+a new output directory. Earlier images outside the selected range are untouched.
+
 Remember with PSDs, for each layer folder to have a dummy trait at the top, or else the top layers won't render. [UNDISCLOSED BUG IN PSD READER]
 Also with PSDs, make sure your default visible layer is at the bottom of the folder. Another bug.
 

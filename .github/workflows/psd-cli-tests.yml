@@ -1,0 +1,29 @@
+name: PSD CLI tests
+
+on:
+  pull_request:
+    branches: [master]
+    paths:
+      - '.github/workflows/psd-cli-tests.yml'
+      - 'js/packages/cli/psd_layer_generator.py'
+      - 'js/packages/cli/tests/test_psd_output.py'
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/psd-cli-tests.yml'
+      - 'js/packages/cli/psd_layer_generator.py'
+      - 'js/packages/cli/tests/test_psd_output.py'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Run offline CLI regression tests
+        run: python3 -m unittest discover -s js/packages/cli/tests -p test_psd_output.py -v

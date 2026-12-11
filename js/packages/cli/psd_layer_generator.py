@@ -13,6 +13,7 @@ import csv
 import os
 import time
 import json
+from io import BytesIO
 import sys, getopt
 
 from psd_tools.psd.image_resources import LayerGroupEnabledIDs
@@ -36,21 +37,38 @@ def showLayers(psd, layer, sub_layer=None):
     return psd
 
 
+class OutputExistsError(Exception):
+    pass
+
+
 def saveImage(psd, individualImageNumber, outputFolder):
     image = psd.composite(force = True)
     nameForImage = str(individualImageNumber) + ".png"
     pathForImage = os.path.join(outputFolder, nameForImage)
-    image.save(pathForImage)
+    data = BytesIO()
+    image.save(data, format='PNG')
+    try:
+        output = open(pathForImage, 'xb')
+    except FileExistsError:
+        raise OutputExistsError(pathForImage) from None
+    with output:
+        output.write(data.getbuffer())
     return
 
 
 ##The main image creation step##
 def createImages (photoshop_file, traits_file, output_dir, effects_layer, offset):
-    f = open(traits_file)
- 
-    data = json.load(f)
+    with open(traits_file) as f:
+        data = json.load(f)
+    selected_traits = data[offset:]
+
+    # Refuse the full batch before rendering if any selected output exists.
+    for number in range(offset, offset + len(selected_traits)):
+        target = os.path.join(output_dir, f'{number}.png')
+        if os.path.lexists(target):
+            raise OutputExistsError(target)
     individual_image_number = offset
-    for data_set in data[offset:]:
+    for data_set in selected_traits:
         psd = PSDImage.open(photoshop_file)
 
         print("Starting to create image number: " + str(individual_image_number))
@@ -109,5 +127,15 @@ if __name__ == "__main__":
         elif opt in ("-e"):
             effects_layer = arg
         elif opt in ("-n"):
-            offset = int(arg)
-    main(photoshop_file, output_dir, traits_file, effects_layer, offset)
+            try:
+                offset = int(arg)
+                if offset < 0:
+                    raise ValueError
+            except ValueError:
+                print('Expected a non-negative integer for -n.', file=sys.stderr)
+                sys.exit(2)
+    try:
+        main(photoshop_file, output_dir, traits_file, effects_layer, offset)
+    except OutputExistsError as error:
+        print(f'Output already exists: {error}. Choose a new output directory or use -n to select an unused output range.', file=sys.stderr)
+        sys.exit(1)
