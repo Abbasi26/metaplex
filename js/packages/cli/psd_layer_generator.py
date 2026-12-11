@@ -127,7 +127,13 @@ if __name__ == "__main__":
         elif opt in ("-e"):
             effects_layer = arg
         elif opt in ("-n"):
-            offset = int(arg)
+            try:
+                offset = int(arg)
+                if offset < 0:
+                    raise ValueError
+            except ValueError:
+                print('Expected a non-negative integer for -n.', file=sys.stderr)
+                sys.exit(2)
     try:
         main(photoshop_file, output_dir, traits_file, effects_layer, offset)
     except OutputExistsError as error:

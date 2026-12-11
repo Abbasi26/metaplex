@@ -64,6 +64,16 @@ class GeneratorOutputTests(unittest.TestCase):
             capture_output=True, text=True, check=False,
         )
 
+    def test_invalid_offsets_fail_before_creating_output(self):
+        for offset in ('-1', 'not-a-number'):
+            with self.subTest(offset=offset):
+                self.output = self.root / f'out-{offset}'
+                result = self.run_cli('-n', offset)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn('Expected a non-negative integer for -n.', result.stderr)
+                self.assertNotIn('Traceback', result.stderr)
+                self.assertFalse(self.output.exists())
+
     def test_existing_later_image_blocks_batch_before_first_write(self):
         second = self.output / '1.png'
         second.write_bytes(b'keep this image')
