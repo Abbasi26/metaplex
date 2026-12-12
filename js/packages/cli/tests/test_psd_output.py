@@ -74,6 +74,46 @@ class GeneratorOutputTests(unittest.TestCase):
                 self.assertNotIn('Traceback', result.stderr)
                 self.assertFalse(self.output.exists())
 
+    def test_invalid_later_trait_entry_fails_before_first_write(self):
+        (self.root / 'traits.json').write_text('[{"id": 0}, null]', encoding='utf-8')
+        result = self.run_cli()
+        self.assertEqual(result.returncode, 2)
+        self.assertIn('entry at index 1 must be a JSON object', result.stderr)
+        self.assertNotIn('Traceback', result.stderr)
+        self.assertNotIn('Starting to create image', result.stdout)
+        self.assertEqual(list(self.output.iterdir()), [])
+
+    def test_malformed_or_wrong_top_level_json_does_not_create_directory(self):
+        self.output = self.root / 'not-created'
+        for data, message in (
+            (b'[\n}', 'malformed JSON at line 2, column 1'),
+            (b'{"id": 0}', 'expected a JSON array'),
+            (b'[\xff]', 'could not decode'),
+        ):
+            with self.subTest(data=data):
+                (self.root / 'traits.json').write_bytes(data)
+                result = self.run_cli()
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(message, result.stderr)
+                self.assertNotIn('Traceback', result.stderr)
+                self.assertFalse(self.output.exists())
+
+    def test_missing_traits_file_is_reported_without_creating_output(self):
+        self.output = self.root / 'not-created'
+        (self.root / 'traits.json').unlink()
+        result = self.run_cli()
+        self.assertEqual(result.returncode, 2)
+        self.assertIn('could not read the file', result.stderr)
+        self.assertNotIn('Traceback', result.stderr)
+        self.assertFalse(self.output.exists())
+
+    def test_offset_only_validates_selected_entries(self):
+        (self.root / 'traits.json').write_text('[null, {"id": 1}]', encoding='utf-8-sig')
+        result = self.run_cli('-n', '1')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.output / '0.png').exists())
+        self.assertEqual((self.output / '1.png').read_bytes(), PNG)
+
     def test_existing_later_image_blocks_batch_before_first_write(self):
         second = self.output / '1.png'
         second.write_bytes(b'keep this image')

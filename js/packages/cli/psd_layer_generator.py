@@ -41,6 +41,10 @@ class OutputExistsError(Exception):
     pass
 
 
+class InvalidTraitsError(Exception):
+    pass
+
+
 def saveImage(psd, individualImageNumber, outputFolder):
     image = psd.composite(force = True)
     nameForImage = str(individualImageNumber) + ".png"
@@ -58,15 +62,30 @@ def saveImage(psd, individualImageNumber, outputFolder):
 
 ##The main image creation step##
 def createImages (photoshop_file, traits_file, output_dir, effects_layer, offset):
-    with open(traits_file) as f:
-        data = json.load(f)
+    try:
+        with open(traits_file, 'rb') as f:
+            data = json.load(f)
+    except json.JSONDecodeError as error:
+        raise InvalidTraitsError(
+            f'malformed JSON at line {error.lineno}, column {error.colno}.'
+        ) from None
+    except UnicodeError:
+        raise InvalidTraitsError('could not decode the JSON file.') from None
+    except OSError as error:
+        raise InvalidTraitsError(f'could not read the file: {error.strerror}.') from None
+    if not isinstance(data, list):
+        raise InvalidTraitsError('expected a JSON array of trait objects.')
     selected_traits = data[offset:]
+    for number, row in enumerate(selected_traits, start=offset):
+        if not isinstance(row, dict):
+            raise InvalidTraitsError(f'entry at index {number} must be a JSON object.')
 
     # Refuse the full batch before rendering if any selected output exists.
     for number in range(offset, offset + len(selected_traits)):
         target = os.path.join(output_dir, f'{number}.png')
         if os.path.lexists(target):
             raise OutputExistsError(target)
+    os.makedirs(output_dir, exist_ok=True)
     individual_image_number = offset
     for data_set in selected_traits:
         psd = PSDImage.open(photoshop_file)
@@ -90,8 +109,6 @@ def createImages (photoshop_file, traits_file, output_dir, effects_layer, offset
 
 #### THE MAIN PROGRAM ####
 def main(photoshop_file, output_dir, traits_file, effects_layer, offset):  
-    if not os.path.exists(output_dir):
-        os.makedirs(output_dir)
     createImages (photoshop_file, traits_file, output_dir, effects_layer, offset)
     return print('Program Completed')
 
@@ -136,6 +153,9 @@ if __name__ == "__main__":
                 sys.exit(2)
     try:
         main(photoshop_file, output_dir, traits_file, effects_layer, offset)
+    except InvalidTraitsError as error:
+        print(f'Invalid traits JSON: {error}', file=sys.stderr)
+        sys.exit(2)
     except OutputExistsError as error:
         print(f'Output already exists: {error}. Choose a new output directory or use -n to select an unused output range.', file=sys.stderr)
         sys.exit(1)
