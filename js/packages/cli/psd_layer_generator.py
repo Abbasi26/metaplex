@@ -21,19 +21,27 @@ from psd_tools.psd.image_resources import LayerGroupEnabledIDs
 
 
 
-def showLayers(psd, layer, sub_layer=None):
-    print("Setting layer to visible - " + str(layer), str(sub_layer))
-
-    group_layer = next(filter(lambda x: x.name == layer, psd))
+def resolve_layers(psd, layer, sub_layer=None):
+    """Select layers without changing visibility."""
+    group_layer = next((item for item in psd if item.name == layer), None)
+    if group_layer is None:
+        raise InvalidLayerError(f'layer {layer!r} was not found.')
     if group_layer.is_group():
         if sub_layer:
-            group_child_layer = next(filter(lambda x: x.name == sub_layer, group_layer))
-            group_child_layer.visible = True
-        else:
-            for layer in group_layer:
-                layer.visible = True
-    group_layer.visible = True
+            child = next((item for item in group_layer if item.name == sub_layer), None)
+            if child is None:
+                raise InvalidLayerError(
+                    f'layer {layer!r} has no sub-layer {sub_layer!r}.'
+                )
+            return (child, group_layer)
+        return (*group_layer, group_layer)
+    return (group_layer,)
 
+
+def showLayers(psd, layer, sub_layer=None):
+    print("Setting layer to visible - " + str(layer), str(sub_layer))
+    for item in resolve_layers(psd, layer, sub_layer):
+        item.visible = True
     return psd
 
 
@@ -42,6 +50,10 @@ class OutputExistsError(Exception):
 
 
 class InvalidTraitsError(Exception):
+    pass
+
+
+class InvalidLayerError(Exception):
     pass
 
 
@@ -85,10 +97,28 @@ def createImages (photoshop_file, traits_file, output_dir, effects_layer, offset
         target = os.path.join(output_dir, f'{number}.png')
         if os.path.lexists(target):
             raise OutputExistsError(target)
+    first_psd = PSDImage.open(photoshop_file) if selected_traits else None
+    if first_psd is not None:
+        # Validate all active selections before saving any PNG. Validation does
+        # not change visibility; the first PSD remains untouched for rendering.
+        for number, row in enumerate(selected_traits, start=offset):
+            for layer, value in row.items():
+                if layer == 'id' or value == 'No Traits':
+                    continue
+                try:
+                    resolve_layers(first_psd, layer, value)
+                except InvalidLayerError as error:
+                    raise InvalidTraitsError(f'entry at index {number}: {error}') from None
+        if effects_layer:
+            try:
+                resolve_layers(first_psd, effects_layer)
+            except InvalidLayerError as error:
+                raise InvalidLayerError(f'effects selection: {error}') from None
+
     os.makedirs(output_dir, exist_ok=True)
     individual_image_number = offset
     for data_set in selected_traits:
-        psd = PSDImage.open(photoshop_file)
+        psd = first_psd if individual_image_number == offset else PSDImage.open(photoshop_file)
 
         print("Starting to create image number: " + str(individual_image_number))
    
@@ -155,6 +185,9 @@ if __name__ == "__main__":
         main(photoshop_file, output_dir, traits_file, effects_layer, offset)
     except InvalidTraitsError as error:
         print(f'Invalid traits JSON: {error}', file=sys.stderr)
+        sys.exit(2)
+    except InvalidLayerError as error:
+        print(f'Invalid PSD selection: {error}', file=sys.stderr)
         sys.exit(2)
     except OutputExistsError as error:
         print(f'Output already exists: {error}. Choose a new output directory or use -n to select an unused output range.', file=sys.stderr)

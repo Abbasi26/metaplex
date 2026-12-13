@@ -26,12 +26,32 @@ class Image:
             assert format == 'PNG'
             output.write(data)
 
+class Layer:
+    def __init__(self, name, children=None):
+        self.name = name
+        self.children = children
+        self.visible = False
+
+    def is_group(self):
+        return self.children is not None
+
+    def __iter__(self):
+        return iter(self.children)
+
 class PSDImage:
+    def __init__(self):
+        self.layers = [Layer('Eyes', [Layer('Blue')]), Layer('Effects', [Layer('Glow')])]
+
+    def __iter__(self):
+        return iter(self.layers)
+
     @staticmethod
     def open(_):
         return PSDImage()
 
     def composite(self, force=False):
+        if os.environ.get('TEST_SELECTED_LAYERS'):
+            assert all(group.visible and group.children[0].visible for group in self.layers)
         target = os.environ.get('TEST_LATE_COLLISION')
         if target:
             Path(target).write_bytes(b'created after preflight')
@@ -110,6 +130,40 @@ class GeneratorOutputTests(unittest.TestCase):
     def test_offset_only_validates_selected_entries(self):
         (self.root / 'traits.json').write_text('[null, {"id": 1}]', encoding='utf-8-sig')
         result = self.run_cli('-n', '1')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.output / '0.png').exists())
+        self.assertEqual((self.output / '1.png').read_bytes(), PNG)
+
+    def test_missing_later_layer_or_sub_layer_leaves_no_partial_batch(self):
+        self.output = self.root / 'not-created'
+        for entry, message in (
+            ('{"Mouth": "Smile"}', "layer 'Mouth' was not found"),
+            ('{"Eyes": "Green"}', "layer 'Eyes' has no sub-layer 'Green'"),
+        ):
+            with self.subTest(entry=entry):
+                (self.root / 'traits.json').write_text(
+                    '[{"Eyes": "Blue"}, ' + entry + ']', encoding='utf-8'
+                )
+                result = self.run_cli()
+                self.assertEqual(result.returncode, 2)
+                self.assertIn('entry at index 1', result.stderr)
+                self.assertIn(message, result.stderr)
+                self.assertNotIn('Traceback', result.stderr)
+                self.assertFalse(self.output.exists())
+
+    def test_missing_effects_selection_does_not_create_directory(self):
+        self.output = self.root / 'not-created'
+        result = self.run_cli('-e', 'Missing effects')
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("effects selection: layer 'Missing effects' was not found", result.stderr)
+        self.assertNotIn('Traceback', result.stderr)
+        self.assertFalse(self.output.exists())
+
+    def test_known_layers_effects_and_resume_render_unchanged(self):
+        (self.root / 'traits.json').write_text(
+            '[{"Missing": "Skipped"}, {"Eyes": "Blue"}]', encoding='utf-8'
+        )
+        result = self.run_cli('-n', '1', '-e', 'Effects', TEST_SELECTED_LAYERS='1')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse((self.output / '0.png').exists())
         self.assertEqual((self.output / '1.png').read_bytes(), PNG)
