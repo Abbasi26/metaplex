@@ -42,6 +42,14 @@ class PSDImage:
     def __init__(self):
         self.layers = [Layer('Eyes', [Layer('Blue')]), Layer('Effects', [Layer('Glow')])]
 
+        kind = os.environ.get('TEST_DUPLICATE_LAYER')
+        if kind == 'top':
+            self.layers.extend([Layer('Mouth'), Layer('Mouth')])
+        elif kind == 'child':
+            self.layers[0].children.extend([Layer('Green'), Layer('Green')])
+        elif kind == 'effect':
+            self.layers.append(Layer('Effects', [Layer('Spark')]))
+
     def __iter__(self):
         return iter(self.layers)
 
@@ -148,6 +156,24 @@ class GeneratorOutputTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 2)
                 self.assertIn('entry at index 1', result.stderr)
                 self.assertIn(message, result.stderr)
+                self.assertNotIn('Traceback', result.stderr)
+                self.assertFalse(self.output.exists())
+
+    def test_ambiguous_names_fail_before_any_output_is_created(self):
+        self.output = self.root / 'not-created'
+        for kind, selection, args, expected in (
+            ('top', '{"Mouth": "Smile"}', (), "entry at index 1: layer 'Mouth' is ambiguous"),
+            ('child', '{"Eyes": "Green"}', (), "entry at index 1: sub-layer 'Green' in layer 'Eyes' is ambiguous"),
+            ('effect', '{"Eyes": "Blue"}', ('-e', 'Effects'), "effects selection: layer 'Effects' is ambiguous"),
+        ):
+            with self.subTest(kind=kind):
+                self.output = self.root / f'not-created-{kind}'
+                (self.root / 'traits.json').write_text(
+                    '[{"Eyes": "Blue"}, ' + selection + ']', encoding='utf-8'
+                )
+                result = self.run_cli(*args, TEST_DUPLICATE_LAYER=kind)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(expected, result.stderr)
                 self.assertNotIn('Traceback', result.stderr)
                 self.assertFalse(self.output.exists())
 

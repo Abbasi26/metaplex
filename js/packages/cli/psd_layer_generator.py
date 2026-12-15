@@ -23,17 +23,25 @@ from psd_tools.psd.image_resources import LayerGroupEnabledIDs
 
 def resolve_layers(psd, layer, sub_layer=None):
     """Select layers without changing visibility."""
-    group_layer = next((item for item in psd if item.name == layer), None)
-    if group_layer is None:
+    matches = [item for item in psd if item.name == layer]
+    if not matches:
         raise InvalidLayerError(f'layer {layer!r} was not found.')
+    if len(matches) > 1:
+        raise InvalidLayerError(f'layer {layer!r} is ambiguous; use unique layer names.')
+    group_layer = matches[0]
     if group_layer.is_group():
         if sub_layer:
-            child = next((item for item in group_layer if item.name == sub_layer), None)
-            if child is None:
+            children = [item for item in group_layer if item.name == sub_layer]
+            if not children:
                 raise InvalidLayerError(
                     f'layer {layer!r} has no sub-layer {sub_layer!r}.'
                 )
-            return (child, group_layer)
+            if len(children) > 1:
+                raise InvalidLayerError(
+                    f'sub-layer {sub_layer!r} in layer {layer!r} is ambiguous; '
+                    'use unique sub-layer names within the group.'
+                )
+            return (children[0], group_layer)
         return (*group_layer, group_layer)
     return (group_layer,)
 
