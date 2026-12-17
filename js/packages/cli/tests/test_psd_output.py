@@ -102,6 +102,25 @@ class GeneratorOutputTests(unittest.TestCase):
                 self.assertNotIn('Traceback', result.stderr)
                 self.assertFalse(self.output.exists())
 
+    def test_duplicate_later_trait_key_fails_before_first_write(self):
+        (self.root / 'traits.json').write_text(
+            '[{"Eyes":"Blue"},{"Eyes":"Missing","Eyes":"Blue"}]', encoding='utf-8'
+        )
+        self.output.rmdir()
+        result = self.run_cli()
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("duplicate field 'Eyes'", result.stderr)
+        self.assertNotIn('Traceback', result.stderr)
+        self.assertFalse(self.output.exists())
+
+    def test_duplicate_trait_key_before_offset_does_not_block_resume(self):
+        (self.root / 'traits.json').write_text(
+            '[{"Eyes":"Missing","Eyes":"Blue"},{"Eyes":"Blue"}]', encoding='utf-8'
+        )
+        result = self.run_cli('-n', '1')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(sorted(p.name for p in self.output.iterdir()), ['1.png'])
+
     def test_invalid_later_trait_entry_fails_before_first_write(self):
         (self.root / 'traits.json').write_text('[{"id": 0}, null]', encoding='utf-8')
         result = self.run_cli()
