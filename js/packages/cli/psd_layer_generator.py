@@ -80,11 +80,21 @@ def saveImage(psd, individualImageNumber, outputFolder):
     return
 
 
+class TraitObject(dict):
+    def __init__(self, pairs):
+        super().__init__()
+        self.duplicate_field = None
+        for key, value in pairs:
+            if key in self and self.duplicate_field is None:
+                self.duplicate_field = key
+            self[key] = value
+
+
 ##The main image creation step##
 def createImages (photoshop_file, traits_file, output_dir, effects_layer, offset):
     try:
         with open(traits_file, 'rb') as f:
-            data = json.load(f)
+            data = json.load(f, object_pairs_hook=TraitObject)
     except json.JSONDecodeError as error:
         raise InvalidTraitsError(
             f'malformed JSON at line {error.lineno}, column {error.colno}.'
@@ -99,6 +109,10 @@ def createImages (photoshop_file, traits_file, output_dir, effects_layer, offset
     for number, row in enumerate(selected_traits, start=offset):
         if not isinstance(row, dict):
             raise InvalidTraitsError(f'entry at index {number} must be a JSON object.')
+        if row.duplicate_field is not None:
+            raise InvalidTraitsError(
+                f'entry at index {number} has duplicate field {row.duplicate_field!r}.'
+            )
 
     # Refuse the full batch before rendering if any selected output exists.
     for number in range(offset, offset + len(selected_traits)):
